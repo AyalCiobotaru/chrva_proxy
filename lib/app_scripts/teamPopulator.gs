@@ -1,3 +1,6 @@
+const TEAM_POPULATOR_ROSTER_DB_ID =
+  '163KRvuAwLEnsrAMUmMGL0uBrfiDXzBNBwvv7MgWLbTs';
+
 function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu('Pool Tracker')
@@ -13,8 +16,15 @@ function populateTeamsSheet() {
     throw new Error('Missing Teams sheet.');
   }
 
-  const sourceSheets = spreadsheet.getSheets().filter(function(sheet) {
+  const candidateSheets = spreadsheet.getSheets().filter(function(sheet) {
     return sheet.getName() !== 'Teams' && !sheet.isSheetHidden();
+  });
+  const deletedSheets = candidateSheets.filter(
+    isEmptyDivisionSheet_
+  );
+
+  const sourceSheets = candidateSheets.filter(function(sheet) {
+    return deletedSheets.indexOf(sheet) < 0;
   });
 
   const collected = [];
@@ -45,9 +55,24 @@ function populateTeamsSheet() {
   }
 
   const existing = readExistingTeams_(teamsSheet, collected);
-  const output = buildTeamsOutput_(collected, existing);
+  const seasonStart = currentSeasonStartYear_();
+  const rosterMatches = findRosterDbMatches_(collected, seasonStart);
+  const rosterOverrides = confirmRosterDbMatches_(
+    rosterMatches,
+    existing,
+    seasonStart
+  );
+  const output = buildTeamsOutput_(
+    collected,
+    existing,
+    rosterOverrides
+  );
   const width = Math.max(output[0].length, existing.width);
   const height = Math.max(output.length, existing.height);
+
+  deletedSheets.forEach(function(sheet) {
+    spreadsheet.deleteSheet(sheet);
+  });
 
   if (width && height) {
     teamsSheet.getRange(1, 1, height, width).clearContent();
@@ -65,9 +90,48 @@ function populateTeamsSheet() {
     collected.length +
       ' teams were collected from ' +
       countUsedSheets_(collected) +
-      ' division sheet(s). Existing IDs were preserved.',
+      ' division sheet(s). ' +
+      Object.keys(rosterOverrides).length +
+      ' confirmed Roster DB roster(s) were populated; other existing entries were preserved. ' +
+      deletedSheets.length +
+      ' empty division tab(s) were deleted.',
     SpreadsheetApp.getUi().ButtonSet.OK
   );
+}
+
+function isEmptyDivisionSheet_(sheet) {
+  const rowCount = Math.min(
+    Math.max(sheet.getLastRow(), 1),
+    60
+  );
+  const values = sheet
+    .getRange(1, 14, rowCount, 2)
+    .getDisplayValues();
+  let headerRow = -1;
+
+  for (let row = 0; row < values.length; row += 1) {
+    if (
+      normalizeCell_(values[row][0]) === 'team' &&
+      normalizeCell_(values[row][1]) === 'name'
+    ) {
+      headerRow = row;
+      break;
+    }
+  }
+
+  if (headerRow < 0) return false;
+
+  for (
+    let row = headerRow + 1;
+    row < values.length;
+    row += 1
+  ) {
+    const slot = cleanCell_(values[row][0]);
+    if (!slot) break;
+    if (cleanCell_(values[row][1])) return false;
+  }
+
+  return true;
 }
 
 function readDivisionTeams_(sheet) {
@@ -212,7 +276,8 @@ function readExistingTeams_(sheet, collected) {
   };
 }
 
-function buildTeamsOutput_(collected, existing) {
+function buildTeamsOutput_(collected, existing, rosterOverrides) {
+  rosterOverrides = rosterOverrides || {};
   const incomingKeys = {};
 
   collected.forEach(function(team) {
@@ -241,8 +306,15 @@ function buildTeamsOutput_(collected, existing) {
   }
 
   const maxPlayers = collected.reduce(function(maximum, team) {
-    const old = existing.byName[normalizeTeamKey_(team.teamName)];
-    return Math.max(maximum, old ? old.playerIds.length : 0);
+    const key = normalizeTeamKey_(team.teamName);
+    const old = existing.byName[key];
+    const override = rosterOverrides[key];
+    const playerCount = override
+      ? override.playerReferences.length
+      : old
+        ? old.playerIds.length
+        : 0;
+    return Math.max(maximum, playerCount);
   }, 0);
 
   const rows = Array.from(
@@ -253,20 +325,200 @@ function buildTeamsOutput_(collected, existing) {
   collected.forEach(function(team) {
     const key = normalizeTeamKey_(team.teamName);
     const old = existing.byName[key];
+    const override = rosterOverrides[key];
+    const playerIds = override
+      ? override.playerReferences
+      : old
+        ? old.playerIds
+        : [];
 
     rows[0].push(team.teamName);
     rows[1].push(team.sourceSheet);
 
     for (let player = 0; player < maxPlayers; player += 1) {
       rows[player + 2].push(
-        old && old.playerIds[player]
-          ? old.playerIds[player]
+        playerIds[player]
+          ? playerIds[player]
           : ''
       );
     }
   });
 
   return rows;
+}
+
+function currentSeasonStartYear_() {
+  const now = new Date();
+  const month = Number(
+    Utilities.formatDate(
+      now,
+      SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(),
+      'M'
+    )
+  );
+  const year = Number(
+    Utilities.formatDate(
+      now,
+      SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(),
+      'yyyy'
+    )
+  );
+  return month >= 7 ? year : year - 1;
+}
+
+function findRosterDbMatches_(collected, seasonStart) {
+  const db = SpreadsheetApp.openById(
+    TEAM_POPULATOR_ROSTER_DB_ID
+  );
+  const teamsSheet = db.getSheetByName('Teams');
+  const playersSheet = db.getSheetByName('Players');
+  if (!teamsSheet || !playersSheet) {
+    throw new Error(
+      'Roster DB must contain Teams and Players sheets.'
+    );
+  }
+  return buildRosterDbMatchPlan_(
+    collected,
+    teamsSheet.getDataRange().getDisplayValues(),
+    playersSheet.getDataRange().getDisplayValues(),
+    seasonStart
+  );
+}
+
+function buildRosterDbMatchPlan_(
+  collected,
+  teamValues,
+  playerValues,
+  seasonStart
+) {
+  const teamHeaders = teamValues[0] || [];
+  const playerHeaders = playerValues[0] || [];
+  const teamNameColumn = requirePopulatorHeader_(
+    teamHeaders,
+    'Team Name'
+  );
+  const seasonColumn = requirePopulatorHeader_(
+    teamHeaders,
+    'Season'
+  );
+  const playerNameColumn = requirePopulatorHeader_(
+    playerHeaders,
+    'Full Name'
+  );
+  const playerIdColumn = requirePopulatorHeader_(
+    playerHeaders,
+    'Id'
+  );
+  const playerTeamColumn = requirePopulatorHeader_(
+    playerHeaders,
+    seasonStart + '-Team'
+  );
+  const seasonPattern = new RegExp(
+    '^' + seasonStart + '(?:\\s*-|$)'
+  );
+  const teamsByName = {};
+
+  teamValues.slice(1).forEach(function(row) {
+    const teamName = cleanCell_(row[teamNameColumn]);
+    const season = cleanCell_(row[seasonColumn]);
+    if (!teamName || !seasonPattern.test(season)) return;
+    const key = normalizeTeamKey_(teamName);
+    if (teamsByName[key]) {
+      throw new Error(
+        'Roster DB has duplicate normalized team names for ' +
+          seasonStart + ': ' + teamName
+      );
+    }
+    teamsByName[key] = {
+      rosterTeamName: teamName,
+      playerReferences: [],
+    };
+  });
+
+  playerValues.slice(1).forEach(function(row) {
+    const rosterTeamName = cleanCell_(
+      row[playerTeamColumn]
+    );
+    if (!rosterTeamName) return;
+    const match = teamsByName[
+      normalizeTeamKey_(rosterTeamName)
+    ];
+    if (!match) return;
+    const id = cleanCell_(row[playerIdColumn]);
+    const name = cleanCell_(row[playerNameColumn]);
+    if (!/^\d+$/.test(id) || !name) {
+      throw new Error(
+        'Roster DB player on ' + rosterTeamName +
+          ' is missing a numeric ID or full name.'
+      );
+    }
+    match.playerReferences.push(id + '--' + name);
+  });
+
+  return collected.map(function(team) {
+    const match = teamsByName[
+      normalizeTeamKey_(team.teamName)
+    ];
+    if (!match || !match.playerReferences.length) {
+      return null;
+    }
+    return {
+      key: normalizeTeamKey_(team.teamName),
+      trackerTeamName: team.teamName,
+      division: team.sourceSheet,
+      rosterTeamName: match.rosterTeamName,
+      playerReferences: match.playerReferences.slice(),
+    };
+  }).filter(Boolean);
+}
+
+function confirmRosterDbMatches_(matches, existing, seasonStart) {
+  const ui = SpreadsheetApp.getUi();
+  const confirmed = {};
+
+  matches.forEach(function(match) {
+    const old = existing.byName[match.key];
+    const existingCount = old ? old.playerIds.length : 0;
+    const message = [
+      'Pool Tracker: ' + match.trackerTeamName,
+      'Division: ' + match.division,
+      'Roster DB: ' + match.rosterTeamName,
+      'Season: ' + seasonStart + '-' + (seasonStart + 1),
+      'Roster DB players: ' + match.playerReferences.length,
+      'Current tracker entries: ' + existingCount,
+      '',
+      existingCount
+        ? 'Yes will replace the current tracker entries with this Roster DB roster.'
+        : 'Yes will populate this Roster DB roster.',
+      'No will preserve the current tracker entries.',
+      'Cancel will abort the entire update.',
+    ].join('\n');
+    const response = ui.alert(
+      'Confirm matching team',
+      message,
+      ui.ButtonSet.YES_NO_CANCEL
+    );
+    if (response === ui.Button.CANCEL) {
+      throw new Error(
+        'Teams sheet update cancelled before any changes were made.'
+      );
+    }
+    if (response === ui.Button.YES) {
+      confirmed[match.key] = match;
+    }
+  });
+
+  return confirmed;
+}
+
+function requirePopulatorHeader_(headers, name) {
+  const index = headers.indexOf(name);
+  if (index < 0) {
+    throw new Error(
+      'Roster DB is missing required column: ' + name
+    );
+  }
+  return index;
 }
 
 function findDuplicateTeamNames_(collected) {
