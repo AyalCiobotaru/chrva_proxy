@@ -94,8 +94,11 @@ class handler(BaseHTTPRequestHandler):
             mode = str(data.get("mode") or "team").strip().lower()
             if mode == "team":
                 team_names = _parse_teams(data.get("team_names") or data.get("team_name"))
+                season = str(data.get("season") or "").strip()
                 if not team_names:
                     raise ValueError("team_names is required (comma-separated, line-separated, or list)")
+                if not season:
+                    raise ValueError("season is required for mode='team'")
                 roster_requests = [{"team_name": name} for name in team_names]
             elif mode == "one-day":
                 roster_requests = _manual_teams(data.get("teams"))
@@ -112,6 +115,7 @@ class handler(BaseHTTPRequestHandler):
                     if mode == "team":
                         values = build_field_values_for_team(
                             team_name,
+                            season=season,
                             borrowed_csv=data.get("borrowed"),
                         )
                     else:

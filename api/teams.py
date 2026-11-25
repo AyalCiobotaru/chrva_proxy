@@ -1,8 +1,9 @@
 # api/teams.py
 import json
 from http.server import BaseHTTPRequestHandler
+from urllib.parse import parse_qs, urlparse
 
-from lib.roster_core import get_gspread_client, SHEET_ID, TEAMS_TAB
+from lib.roster_core import get_gspread_client, season_start_year, SHEET_ID, TEAMS_TAB
 
 
 def _clean(s: str) -> str:
@@ -19,6 +20,12 @@ class handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         try:
+            query = parse_qs(urlparse(self.path).query)
+            season = _clean((query.get("season") or [""])[0])
+            if not season:
+                raise ValueError("season is required")
+            requested_year = season_start_year(season)
+
             client = get_gspread_client()
             sh = client.open_by_key(SHEET_ID)
             ws_teams = sh.worksheet(TEAMS_TAB)
@@ -30,7 +37,14 @@ class handler(BaseHTTPRequestHandler):
 
             for row in records:
                 name = _clean(row.get("Team Name", ""))
-                if not name:
+                row_season = _clean(row.get("Season", ""))
+                if not name or not row_season:
+                    continue
+                try:
+                    same_season = season_start_year(row_season) == requested_year
+                except ValueError:
+                    continue
+                if not same_season:
                     continue
                 key = name.lower()
                 if key in seen:

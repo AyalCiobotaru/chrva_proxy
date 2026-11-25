@@ -64,6 +64,12 @@
 
     <!-- TEAM MODE -->
     <div id="rg_team_section" style="margin-top:14px;">
+      <label style="display:block; font-weight:700; color:#0f2a44; margin-bottom:6px;">Season</label>
+      <select id="rg_team_season" style="width:100%; min-height:44px; padding:8px 10px; border:1px solid #cfd8e3; border-radius:8px; margin-bottom:12px;">
+        <option value="2025-2026">2025-2026</option>
+        <option value="2026-2027" selected>2026-2027</option>
+      </select>
+
       <label style="display:block; font-weight:700; color:#0f2a44; margin-bottom:6px;">Team Name(s)</label>
       <textarea id="rg_team_name" placeholder="Enter team names separated by commas or line breaks"
         style="width:100%; min-height:76px; padding:10px; border:1px solid #cfd8e3; border-radius:8px;"></textarea>
@@ -211,6 +217,7 @@
 
   const teamNameEl = document.getElementById("rg_team_name");
   const borrowedEl = document.getElementById("rg_borrowed");
+  const teamSeasonEl = document.getElementById("rg_team_season");
 
   const onedayTeamsEl = document.getElementById("rg_oneday_teams");
   const addOneDayBtn = document.getElementById("rg_add_oneday");
@@ -338,7 +345,9 @@
     showMsg("Loading teams…");
 
     try {
-      const res = await fetch(TEAMS_ENDPOINT, { method: "GET" });
+      const separator = TEAMS_ENDPOINT.includes("?") ? "&" : "?";
+      const teamsUrl = TEAMS_ENDPOINT + separator + "season=" + encodeURIComponent(teamSeasonEl.value);
+      const res = await fetch(teamsUrl, { method: "GET" });
       if (!res.ok) {
         const txt = await res.text();
         throw new Error(txt || "Failed to load teams");
@@ -360,6 +369,14 @@
   }
 
   loadTeamsBtn.addEventListener("click", loadTeams);
+
+  teamSeasonEl.addEventListener("change", () => {
+    ALL_TEAMS = [];
+    teamNameEl.value = "";
+    teamFilterEl.value = "";
+    renderTeamPicker();
+    showMsg("Season changed. Load teams for the selected season.");
+  });
 
   teamFilterEl.addEventListener("input", () => {
     renderTeamPicker(teamFilterEl.value);
@@ -485,7 +502,7 @@
 
       // Multiple teams are always returned together as a ZIP.
       if (teams.length > 1) {
-        payload = { mode: "team", team_names: teams };
+        payload = { mode: "team", team_names: teams, season: teamSeasonEl.value };
         if (borrowed) payload.borrowed = borrowed;
 
         displayName = "Rosters";
@@ -493,7 +510,7 @@
 
       } else {
         // A single team is returned as a PDF.
-        payload = { mode: "team", team_name: teams[0] };
+        payload = { mode: "team", team_name: teams[0], season: teamSeasonEl.value };
         if (borrowed) payload.borrowed = borrowed;
 
         displayName = teams[0];

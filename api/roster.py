@@ -30,11 +30,15 @@ class handler(BaseHTTPRequestHandler):
 
             if mode == "team":
                 team_name = (data.get("team_name") or "").strip()
+                season = str(data.get("season") or "").strip()
                 if not team_name:
                     raise ValueError("team_name is required for mode='team'")
+                if not season:
+                    raise ValueError("season is required for mode='team'")
 
                 values = build_field_values_for_team(
                     team_name,
+                    season=season,
                     borrowed_csv=data.get("borrowed"),
                 )
 

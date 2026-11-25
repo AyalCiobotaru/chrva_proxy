@@ -388,6 +388,13 @@
       return [];
     }
 
+    function normalizeDivision(value) {
+      var division = String(value || "").trim().toUpperCase().replace(/\s+/g, "");
+      if (["A", "AA", "A/AA", "AA/A"].indexOf(division) !== -1) return "A/AA";
+      if (["B", "BB", "B/BB", "BB/B"].indexOf(division) !== -1) return "B/BB";
+      return division;
+    }
+
     function topResults(team) {
       return (team.results || [])
         .slice()
@@ -454,7 +461,7 @@
 
     function filteredTeams() {
       return allTeams.filter(function (team) {
-        var divisionMatches = String(team.division || "").trim().toUpperCase() === selectedDivision;
+        var divisionMatches = normalizeDivision(team.division) === selectedDivision;
         var haystack = String((team.teamName || team.name || "") + " " + (team.club || "")).toLowerCase();
         var searchMatches = !searchTerm || haystack.indexOf(searchTerm) !== -1;
         return divisionMatches && searchMatches;

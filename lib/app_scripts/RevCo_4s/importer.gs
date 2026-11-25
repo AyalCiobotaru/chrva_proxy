@@ -397,15 +397,15 @@ function readRoster_(source, rosterSheetName) {
     );
   }
 
-  if (sheet.getLastRow() > 5) {
-    throw new Error(
-      'Expected exactly four roster rows below the team names.'
-    );
-  }
-
+  const lastRow = Math.max(sheet.getLastRow(), 1);
   const values = sheet
-    .getRange(1, 1, 5, lastColumn)
+    .getRange(1, 1, lastRow, lastColumn)
     .getDisplayValues();
+  const hasDivisionRow = Boolean(
+    values[1] && values[1].some(value =>
+      value && source.getSheetByName(String(value).trim())
+    )
+  );
 
   const teams = [];
 
@@ -418,9 +418,14 @@ function readRoster_(source, rosterSheetName) {
       values[0][column]
     );
 
-    const playerIds = values
-      .slice(1, 5)
-      .map(row => String(row[column]).trim());
+    const playerEntries = values
+      .slice(hasDivisionRow ? 2 : 1)
+      .map((row, index) => ({
+        value: String(row[column]).trim(),
+        row: index + (hasDivisionRow ? 3 : 2),
+      }))
+      .filter(entry => entry.value);
+    const playerIds = playerEntries.map(entry => entry.value);
 
     if (!teamName) {
       if (playerIds.some(Boolean)) {
@@ -431,14 +436,31 @@ function readRoster_(source, rosterSheetName) {
       continue;
     }
 
+    if (
+      hasDivisionRow &&
+      !source.getSheetByName(
+        String(values[1][column] || '').trim()
+      )
+    ) {
+      throw new Error(
+        `${teamName} has an invalid division tab in Teams row 2.`
+      );
+    }
+
+    if (playerIds.length !== 4) {
+      throw new Error(
+        `${teamName} must have exactly four players.`
+      );
+    }
+
     teams.push({
       teamName,
       normalizedName: normalizeTeamName_(teamName),
       playerIds,
-      playerCells: playerIds.map(
-        (value, index) =>
+      playerCells: playerEntries.map(
+        entry =>
           sheet
-            .getRange(index + 2, column + 1)
+            .getRange(entry.row, column + 1)
             .getA1Notation()
       ),
     });

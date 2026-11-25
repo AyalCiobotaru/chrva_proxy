@@ -72,18 +72,39 @@ def _build_player_index(records: List[Dict[str, Any]]) -> Dict[str, Dict[str, An
     return index
 
 
+def season_start_year(season: str) -> str:
+    """Return the starting year used by season-specific team columns."""
+    match = re.match(r"^\s*(20\d{2})(?:\s*-\s*20\d{2})?", str(season or ""))
+    if not match:
+        raise ValueError("season must start with a four-digit year, for example 2026-2027")
+    return match.group(1)
+
+
+def season_team_column(season: str) -> str:
+    return f"{season_start_year(season)}-Team"
+
+
 # ====== DATA HELPERS ======
-def get_team_meta(ws_teams: gspread.Worksheet, team_name: str) -> Dict[str, Any]:
+def get_team_meta(ws_teams: gspread.Worksheet, team_name: str, season: str) -> Dict[str, Any]:
     """
     From Teams tab:
       Team Name | Division | Season | Club | Team Contact
 
-    NOTE: This version does strict exact-match only.
-    If you added fuzzy resolution in your CLI version, you can port it here later.
+    Team names may repeat between seasons, so both values are required.
     """
     records = ws_teams.get_all_records()
     for row in records:
-        if str(row.get("Team Name", "")).strip() == team_name:
+        row_season = str(row.get("Season", "")).strip()
+        if not row_season:
+            continue
+        try:
+            same_season = season_start_year(row_season) == season_start_year(season)
+        except ValueError:
+            continue
+        if (
+            str(row.get("Team Name", "")).strip() == team_name
+            and same_season
+        ):
             return {
                 "team_name": team_name,
                 "division": row.get("Division", ""),
@@ -91,18 +112,25 @@ def get_team_meta(ws_teams: gspread.Worksheet, team_name: str) -> Dict[str, Any]
                 "club": row.get("Club", ""),
                 "team_contact": row.get("Team Contact", ""),
             }
-    raise ValueError(f"Team '{team_name}' not found in Teams tab")
+    raise ValueError(f"Team '{team_name}' not found for season {season} in Teams tab")
 
 
-def get_team_players(ws_players: gspread.Worksheet, team_name: str) -> List[Dict[str, Any]]:
+def get_team_players(
+    ws_players: gspread.Worksheet,
+    team_name: str,
+    season: str,
+) -> List[Dict[str, Any]]:
     """
     From Players tab:
-      Type | Full Name | Id | Jersey | Team
+      Full Name | Id | Jersey | <season start>-Team
     """
     records = ws_players.get_all_records()
+    team_column = season_team_column(season)
+    if records and team_column not in records[0]:
+        raise ValueError(f"Players tab is missing required column '{team_column}'")
     players: List[Dict[str, Any]] = []
     for row in records:
-        if str(row.get("Team", "")).strip() != team_name:
+        if str(row.get(team_column, "")).strip() != team_name:
             continue
         players.append(
             {
@@ -219,7 +247,11 @@ def add_borrowed_players(field_values: Dict[str, Any], ws_players: gspread.Works
 
 
 # ====== FIELD BUILDERS ======
-def build_field_values_for_team(team_name: str, borrowed_csv: Optional[str] = None) -> Dict[str, Any]:
+def build_field_values_for_team(
+    team_name: str,
+    season: str,
+    borrowed_csv: Optional[str] = None,
+) -> Dict[str, Any]:
     """
     Standard team-mode:
       - meta from Teams tab
@@ -236,14 +268,14 @@ def build_field_values_for_team(team_name: str, borrowed_csv: Optional[str] = No
     ws_staff = sh.worksheet(STAFF_TAB)
     ws_teams = sh.worksheet(TEAMS_TAB)
 
-    meta = get_team_meta(ws_teams, team_name)
+    meta = get_team_meta(ws_teams, team_name, season)
     field_values: Dict[str, Any] = dict(meta)
 
     # Date
     field_values[DATE_FIELD_NAME] = date.today().strftime("%m/%d/%Y")
 
     # Players & staff
-    players = get_team_players(ws_players, team_name)
+    players = get_team_players(ws_players, team_name, season)
     staff = get_team_staff(ws_staff, team_name)
 
     main_players = players[:MAX_MAIN_PLAYERS]

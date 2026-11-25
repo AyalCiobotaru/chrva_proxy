@@ -24,6 +24,11 @@ function resolveRosterPlayerReferences_(
     readStandingsPlayerRows_(destination);
   const standingsByName =
     indexPlayerIdsByName_(standingsRows, 1, 0);
+  const standingsById = new Map(
+    standingsRows.map(function(row) {
+      return [rosterPlayerText_(row[0]), rosterPlayerText_(row[1])];
+    }).filter(function(entry) { return /^\d+$/.test(entry[0]); })
+  );
 
   const db = SpreadsheetApp.openById(
     REVCO_ROSTER_DB_ID
@@ -32,19 +37,72 @@ function resolveRosterPlayerReferences_(
   const sourceRows = readRosterDbPlayerRows_(source);
   const rosterDbByName =
     indexPlayerIdsByName_(sourceRows, 0, 2);
+  const rosterDbById = new Map(
+    sourceRows.map(function(row) {
+      return [rosterPlayerText_(row[2]), rosterPlayerText_(row[0])];
+    }).filter(function(entry) { return /^\d+$/.test(entry[0]); })
+  );
   const missingByName = new Map();
 
   const resolvedTeams = teams.map(function(team) {
     return Object.assign({}, team, {
       playerIds: team.playerIds.map(function(value, index) {
         const reference = rosterPlayerText_(value);
+        const parsed = parseRosterPlayerReference_(reference);
 
-        if (/^\d+$/.test(reference) || !reference) {
-          return reference;
+        if (!reference) return reference;
+
+        if (parsed.id) {
+          const knownName = standingsById.get(parsed.id) || rosterDbById.get(parsed.id) || '';
+          const suppliedName = parsed.name ? toRosterDbPlayerName_(parsed.name) : '';
+          const suppliedNameMatches = suppliedName
+            ? mergePlayerIdMatches_(
+                standingsByName.get(normalizeRosterPlayerName_(parsed.name)),
+                standingsByName.get(normalizeRosterPlayerName_(suppliedName)),
+                rosterDbByName.get(normalizeRosterPlayerName_(suppliedName))
+              )
+            : new Set();
+          if (!knownName && suppliedNameMatches.size) {
+            throw new Error(
+              'Player identity conflict: ' + parsed.name + ' already has ID ' +
+                Array.from(suppliedNameMatches).join(', ') + ', not ' + parsed.id + '.'
+            );
+          }
+          if (
+            parsed.name &&
+            knownName &&
+            normalizeRosterPlayerName_(toRosterDbPlayerName_(parsed.name)) !==
+              normalizeRosterPlayerName_(toRosterDbPlayerName_(knownName))
+          ) {
+            throw new Error(
+              'Player reference name does not match ID ' + parsed.id +
+                ' on ' + team.teamName + ': ' + parsed.name + ' / ' + knownName
+            );
+          }
+
+          if (!knownName && parsed.name) {
+            const key = 'id:' + parsed.id;
+            if (!missingByName.has(key)) {
+              missingByName.set(key, {
+                id: parsed.id,
+                name: toRosterDbPlayerName_(parsed.name),
+                originalName: reference,
+                teamNames: new Set(),
+                sourceSpreadsheetId: sourceSpreadsheet ? sourceSpreadsheet.getId() : '',
+                sourceSheetName: 'Teams',
+                sourceCells: new Set(),
+                needsId: false,
+              });
+            }
+            const missingById = missingByName.get(key);
+            missingById.teamNames.add(team.teamName);
+            if (team.playerCells && team.playerCells[index]) missingById.sourceCells.add(team.playerCells[index]);
+          }
+          return parsed.id;
         }
 
         const rosterDbName =
-          toRosterDbPlayerName_(reference);
+          toRosterDbPlayerName_(parsed.name);
         const standingsMatches =
           mergePlayerIdMatches_(
             standingsByName.get(
@@ -306,6 +364,34 @@ function rosterPlayerText_(value) {
   return String(value == null ? '' : value).trim();
 }
 
+function parseRosterPlayerReference_(value) {
+  const text = rosterPlayerText_(value);
+  if (!text) return { id: '', name: '' };
+  const parts = text.split(/\s*--\s*/);
+  if (parts.length === 1) {
+    return /^\d+$/.test(text)
+      ? { id: text, name: '' }
+      : { id: '', name: text };
+  }
+  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    throw new Error(
+      'Invalid player reference: ' + text +
+        '. Use ID--Name or Name--ID.'
+    );
+  }
+  const firstIsId = /^\d+$/.test(parts[0]);
+  const secondIsId = /^\d+$/.test(parts[1]);
+  if (firstIsId === secondIsId) {
+    throw new Error(
+      'Invalid player reference: ' + text +
+        '. Exactly one side of -- must be a numeric ID.'
+    );
+  }
+  return firstIsId
+    ? { id: parts[0], name: parts[1] }
+    : { id: parts[1], name: parts[0] };
+}
+
 function normalizeRosterPlayerName_(value) {
   return rosterPlayerText_(value)
     .replace(/[\u2018\u2019]/g, "'")
@@ -516,7 +602,7 @@ function addMissingRosterPlayers(players) {
 
     if (
       sourceCells.some(function(cell) {
-        return !/^[A-Z]+[2-5]$/.test(cell);
+        return !/^[A-Z]+(?:[2-9]|[1-9][0-9]+)$/.test(cell);
       })
     ) {
       throw new Error(
@@ -623,8 +709,17 @@ function addMissingRosterPlayers(players) {
         );
       }
 
+      const parsedOriginal = parseRosterPlayerReference_(player.originalName);
+      const matchedId = Array.from(matches.keys())[0];
+      if (parsedOriginal.id && parsedOriginal.id !== matchedId) {
+        throw new Error(
+          'Player identity conflict: ' + player.name + ' already has ID ' +
+            matchedId + ', not ' + parsedOriginal.id + '.'
+        );
+      }
+
       player.existingRosterId =
-        Array.from(matches.keys())[0];
+        matchedId;
       player.name =
         matches.get(player.existingRosterId);
     });

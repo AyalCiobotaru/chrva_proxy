@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; color: #202124; font: 14px Arial, sans-serif; }
+    main { padding: 20px 22px; }
+    .field { margin-bottom: 13px; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    label { display: block; margin-bottom: 5px; font-weight: 600; }
+    input, select { width: 100%; min-height: 36px; padding: 7px 9px; border: 1px solid #dadce0; border-radius: 4px; font: inherit; }
+    .hint { margin-top: 5px; color: #5f6368; font-size: 12px; }
+    .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+    button { min-height: 36px; padding: 0 14px; border: 1px solid #dadce0; border-radius: 4px; background: #fff; font-weight: 600; cursor: pointer; }
+    button.primary { border-color: #1a73e8; background: #1a73e8; color: #fff; }
+    button.danger { color: #c5221f; }
+    button:disabled { opacity: .45; cursor: default; }
+    #status { min-height: 48px; padding: 10px; border-left: 3px solid #dadce0; white-space: pre-wrap; line-height: 1.4; }
+    #status.success { border-color: #188038; background: #f0f8f2; }
+    #status.error { border-color: #c5221f; background: #fce8e6; }
+    dialog { width: 490px; max-width: calc(100% - 24px); max-height: 82vh; border: 0; border-radius: 6px; padding: 0; }
+    dialog::backdrop { background: rgba(32,33,36,.45); }
+    .dialog-body { padding: 18px 20px; max-height: 68vh; overflow-y: auto; }
+    .player { display: grid; grid-template-columns: 100px 1fr 90px; gap: 8px; align-items: start; margin-top: 12px; }
+    .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 11px 20px; border-top: 1px solid #dadce0; }
+  </style>
+</head>
+<body><main>
+  <form id="form">
+    <div class="field"><label for="trackerUrl">Pool tracker Google Sheet</label><input id="trackerUrl" name="trackerUrl" type="url" required placeholder="Paste the tracker URL"><div class="hint">Player cells may contain an ID, a name, ID--Name, or Name--ID.</div></div>
+    <div class="row">
+      <div class="field"><label for="divisionSheet">Division tab</label><input id="divisionSheet" name="divisionSheet" required placeholder="Women AA"><div class="hint">The division is derived from this tab name.</div></div>
+      <div class="field"><label for="template">Tracker format</label><select id="template" name="template"><option>3 Teams</option><option>4 Teams</option><option>5 Teams</option><option>6 Teams</option><option>7 Teams</option><option selected>8 Teams</option><option>10 Teams</option><option>12 Teams</option></select></div>
+    </div>
+    <div class="row">
+      <div class="field"><label for="season">Season start year</label><input id="season" name="season" type="number" value="<?= defaults.season ?>" min="2000" max="2100" required></div>
+      <div class="field"><label for="date">Tournament date</label><input id="date" name="date" type="date" value="<?= defaults.date ?>" required></div>
+    </div>
+    <div class="field"><label for="tournamentId">Tournament ID</label><input id="tournamentId" name="tournamentId" required placeholder="fall-brawl"></div>
+    <div class="field"><label for="name">Tournament name</label><input id="name" name="name" required placeholder="Fall Brawl"></div>
+    <div id="status">Preview validates both workbooks and shows exactly what will change.</div>
+    <div class="actions"><button type="button" id="preview">Preview</button><button type="button" id="replace" class="danger" disabled>Replace</button><button type="button" id="import" class="primary" disabled>Import</button></div>
+  </form>
+  <dialog id="playerDialog"><div class="dialog-body"><h2>Add missing roster players</h2><div class="hint">Saving adds these players to Roster DB, updates their Pool Tracker cells to IDs, and reruns Preview.</div><form id="playerForm"><div id="players"></div></form><div id="playerMessage"></div></div><div class="dialog-actions"><button type="button" id="cancelPlayers">Cancel</button><button type="button" id="savePlayers" class="primary">Save players</button></div></dialog>
+  <script>
+    const form = document.getElementById('form'), statusBox = document.getElementById('status');
+    const previewButton = document.getElementById('preview'), importButton = document.getElementById('import'), replaceButton = document.getElementById('replace');
+    const playerDialog = document.getElementById('playerDialog'), playerForm = document.getElementById('playerForm'), playersBox = document.getElementById('players');
+    let previewSignature = '', missingPlayers = [];
+    function values() { return Object.fromEntries(new FormData(form).entries()); }
+    function signature() { return JSON.stringify(values()); }
+    function show(message, kind) { statusBox.textContent = message; statusBox.className = kind || ''; }
+    function setBusy(busy) { previewButton.disabled = busy; importButton.disabled = busy || previewSignature !== signature(); replaceButton.disabled = busy || previewSignature !== signature(); }
+    function failed(error) { previewSignature = ''; show(error && error.message ? error.message : String(error), 'error'); setBusy(false); }
+    function preview() {
+      if (!form.reportValidity()) return;
+      setBusy(true); show('Validating tracker and roster database...');
+      google.script.run.withSuccessHandler(function(result) {
+        if (result.needsPlayers) { setBusy(false); openPlayers(result.missingPlayers); return; }
+        previewSignature = signature(); show(result.summary, 'success'); setBusy(false);
+      }).withFailureHandler(failed).previewSixesFromDialog(values());
+    }
+    function openPlayers(players) {
+      missingPlayers = players; playersBox.innerHTML = '';
+      players.forEach(function(player, index) {
+        const row = document.createElement('div'); row.className = 'player';
+        row.innerHTML = '<div><label>ID</label><input id="pid' + index + '" inputmode="numeric" pattern="[0-9]+" required value="' + escapeHtml(player.id) + '"><div class="hint">' + escapeHtml(player.teamName) + '</div></div>' +
+          '<div><label>Full name</label><input id="pname' + index + '" required value="' + escapeHtml(player.name) + '"></div>' +
+          '<div><label>Gender</label><select id="pgender' + index + '" required><option value="">Select</option><option value="M"' + (player.gender === 'M' ? ' selected' : '') + '>Male</option><option value="F"' + (player.gender === 'F' ? ' selected' : '') + '>Female</option></select></div>';
+        playersBox.appendChild(row);
+      });
+      playerDialog.showModal();
+    }
+    function escapeHtml(value) { const node = document.createElement('div'); node.textContent = String(value || ''); return node.innerHTML; }
+    function savePlayers() {
+      if (!playerForm.reportValidity()) return;
+      const submitted = missingPlayers.map(function(player, index) { return Object.assign({}, player, { id: document.getElementById('pid' + index).value, name: document.getElementById('pname' + index).value, gender: document.getElementById('pgender' + index).value }); });
+      document.getElementById('savePlayers').disabled = true;
+      google.script.run.withSuccessHandler(function() { document.getElementById('savePlayers').disabled = false; playerDialog.close(); preview(); }).withFailureHandler(function(error) { document.getElementById('savePlayers').disabled = false; document.getElementById('playerMessage').textContent = error.message || String(error); }).addMissingSixesPlayers(submitted);
+    }
+    function runImport(replace) {
+      if (previewSignature !== signature()) return;
+      if (replace && !confirm('Replace existing Results rows for this tournament and season?')) return;
+      setBusy(true); show(replace ? 'Replacing tournament results...' : 'Importing tournament...');
+      google.script.run.withSuccessHandler(function(result) { previewSignature = ''; show(result.summary, 'success'); setBusy(false); }).withFailureHandler(failed).importSixesFromDialog(values(), replace);
+    }
+    form.addEventListener('input', function() { previewSignature = ''; setBusy(false); });
+    previewButton.addEventListener('click', preview); importButton.addEventListener('click', function() { runImport(false); }); replaceButton.addEventListener('click', function() { runImport(true); });
+    document.getElementById('savePlayers').addEventListener('click', savePlayers); document.getElementById('cancelPlayers').addEventListener('click', function() { playerDialog.close(); });
+  </script>
+</main></body></html>

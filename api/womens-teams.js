@@ -4,6 +4,7 @@ import {
   firstQueryValue,
   indexTournaments,
   normalizeDate,
+  normalizeTeamDivision,
   numberFor,
   requestedSeason,
   setCorsHeaders,
@@ -46,7 +47,7 @@ function teamRecordClub(team) {
 }
 
 function teamRecordDivision(team) {
-  return String(team.division || "").trim();
+  return normalizeTeamDivision(team.division);
 }
 
 function resultMatchesTeam(result, team) {
