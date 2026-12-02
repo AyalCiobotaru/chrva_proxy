@@ -1,0 +1,127 @@
+<!doctype html>
+<html>
+  <head>
+    <base target="_top">
+    <style>
+      body { font: 14px Arial, sans-serif; color: #172033; margin: 0; background: #f5f7fa; }
+      main { max-width: 760px; margin: 24px auto; background: white; border: 1px solid #d8dee9; border-radius: 8px; padding: 24px; }
+      h1, h2 { margin-top: 0; }
+      label { display: block; font-weight: 600; margin: 16px 0 6px; }
+      input[type=text] { width: 100%; box-sizing: border-box; padding: 9px; border: 1px solid #aab4c3; border-radius: 4px; }
+      button { background: #174a7e; color: white; border: 0; border-radius: 4px; padding: 9px 14px; font-weight: 600; cursor: pointer; }
+      button[disabled] { opacity: .55; cursor: default; }
+      .secondary { background: #596579; }
+      .danger { background: #a52a2a; }
+      .card { border: 1px solid #d8dee9; border-radius: 6px; padding: 14px; margin: 12px 0; }
+      .warning { background: #fff8df; border-left: 4px solid #d8a400; padding: 10px; margin: 10px 0; }
+      .error { color: #9d1c1c; white-space: pre-wrap; margin-top: 12px; }
+      .muted { color: #596579; }
+      ul { padding-left: 20px; }
+      #busy { display: none; margin-left: 8px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Pool Tracker Live Scoring</h1>
+      <div id="content">Loading tracker…</div>
+      <div id="error" class="error"></div>
+    </main>
+    <script>
+      const spreadsheetId = <?!= JSON.stringify(spreadsheetId) ?>;
+      let previewToken = '';
+      let currentConnection = null;
+
+      function call(name, args, success) {
+        setError('');
+        const runner = google.script.run.withSuccessHandler(success).withFailureHandler(function(error) {
+          setError(error && error.message ? error.message : String(error));
+          setBusy(false);
+        });
+        runner[name](...(args || []));
+      }
+      function setError(message) { document.getElementById('error').textContent = message || ''; }
+      function setBusy(busy) {
+        document.querySelectorAll('button').forEach(function(button) { button.disabled = busy; });
+      }
+      function escapeHtml(value) {
+        return String(value == null ? '' : value).replace(/[&<>"']/g, function(character) {
+          return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[character];
+        });
+      }
+      function load() {
+        call('getPoolTrackerOperatorState', [spreadsheetId], function(state) {
+          if (state.mode === 'status') renderStatus(state); else renderConnect(state);
+        });
+      }
+      function renderConnect(state) {
+        document.getElementById('content').innerHTML =
+          '<h2>' + escapeHtml(state.spreadsheetName) + '</h2>' +
+          '<p class="muted">Signed in as ' + escapeHtml(state.userEmail) + '</p>' +
+          '<label for="eventCode">Live Scoring event code</label>' +
+          '<input id="eventCode" type="text" maxlength="32" autocomplete="off"> ' +
+          '<p><button onclick="preview()">Preview connection</button></p>';
+      }
+      function preview() {
+        setBusy(true);
+        call('previewPoolTrackerConnection', [spreadsheetId, document.getElementById('eventCode').value], function(result) {
+          previewToken = result.token;
+          const plan = result.plan;
+          const pools = plan.discoveredPools.map(function(pool) {
+            return '<li><strong>' + escapeHtml(pool.category + ' ' + pool.division + ' — ' + pool.title) + '</strong>: ' +
+              pool.teamCount + ' teams, ' + pool.matchCount + ' matches, ' + pool.finalizedCount + ' finalized<ul>' +
+              pool.teams.map(function(team) { return '<li>' + team.seed + '. ' + escapeHtml(team.name) + '</li>'; }).join('') + '</ul></li>';
+          }).join('');
+          const tabs = plan.generatedTabs.map(function(tab) {
+            const pools = tab.pools.map(function(pool) {
+              const matches = pool.matches.map(function(match) {
+                return '<li>Match ' + match.order + ' → row ' + match.trackerRow + ': ' +
+                  escapeHtml(match.teamA) + ' vs ' + escapeHtml(match.teamB) +
+                  '; work ' + escapeHtml(match.workTeam || 'none') +
+                  (match.courtNumber === '' ? '' : '; court ' + escapeHtml(match.courtNumber)) + '</li>';
+              }).join('');
+              return '<li>' + escapeHtml(pool.internalPoolKey + ' — ' + pool.title) + '<ul>' + matches + '</ul></li>';
+            }).join('');
+            return '<li><strong>' + escapeHtml(tab.sheetName) + '</strong> from ' + escapeHtml(tab.templateName) +
+              '<ul>' + pools + '</ul></li>';
+          }).join('');
+          const warnings = plan.warnings.map(function(warning) { return '<div class="warning">' + escapeHtml(warning) + '</div>'; }).join('');
+          document.getElementById('content').innerHTML =
+            '<h2>' + escapeHtml(plan.eventName) + ' (' + escapeHtml(plan.eventCode) + ')</h2>' +
+            '<div class="card"><strong>Pools discovered</strong><ul>' + pools + '</ul></div>' +
+            '<div class="card"><strong>Generated tabs</strong><ul>' + tabs + '</ul></div>' +
+            '<div class="card">' + plan.totalMatches + ' mapped matches; ' + plan.finalizedMatches + ' will be backfilled.<br>' +
+            'Template tabs deleted: ' + escapeHtml(plan.deleteSheets.join(', ')) + '</div>' + warnings +
+            '<label><input id="confirm" type="checkbox" onchange="document.getElementById(\'connect\').disabled=!this.checked"> ' +
+            'I reviewed every pool, team, tab change, and warning.</label>' +
+            '<p><button id="connect" disabled onclick="connectNow()">Connect Pool Tracker</button> ' +
+            '<button class="secondary" onclick="load()">Cancel</button></p>';
+          setBusy(false);
+        });
+      }
+      function connectNow() {
+        setBusy(true);
+        call('connectPoolTracker', [previewToken], function(result) {
+          load();
+        });
+      }
+      function renderStatus(state) {
+        currentConnection = state.connection;
+        const connection = state.connection;
+        document.getElementById('content').innerHTML =
+          '<h2>' + escapeHtml(state.spreadsheetName) + '</h2>' +
+          '<div class="card"><strong>' + escapeHtml(connection.eventName) + '</strong> (' + escapeHtml(connection.eventCode) + ')<br>' +
+          'Status: ' + escapeHtml(connection.status) + '<br>Connection ID: ' + escapeHtml(connection.connectionId) + '<br>' +
+          'Connected by: ' + escapeHtml(connection.connectorEmail) + '<br>' +
+          'Last sync: ' + escapeHtml(connection.lastSyncAt || 'Not yet') + '<br>Last error: ' + escapeHtml(connection.lastError || 'None') + '</div>' +
+          (connection.canTerminate && connection.status !== 'TERMINATED'
+            ? '<button class="danger" onclick="terminateNow()">Terminate connection</button>' : '');
+      }
+      function terminateNow() {
+        if (!confirm('Terminate this connection? Scores and audit history will be preserved, but automatic writes will stop.')) return;
+        setBusy(true);
+        call('terminatePoolTrackerConnection', [currentConnection.connectionId], function() { load(); });
+      }
+      load();
+    </script>
+  </body>
+</html>

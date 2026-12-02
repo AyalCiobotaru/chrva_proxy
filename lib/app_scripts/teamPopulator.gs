@@ -2,10 +2,17 @@ const TEAM_POPULATOR_ROSTER_DB_ID =
   '163KRvuAwLEnsrAMUmMGL0uBrfiDXzBNBwvv7MgWLbTs';
 
 function onOpen() {
-  SpreadsheetApp.getUi()
+  const menu = SpreadsheetApp.getUi()
     .createMenu('Pool Tracker')
-    .addItem('Populate Teams sheet', 'populateTeamsSheet')
-    .addToUi();
+    .addItem('Populate Teams sheet', 'populateTeamsSheet');
+
+  if (typeof openPoolTrackerLiveScoring === 'function') {
+    menu
+      .addSeparator()
+      .addItem('Connect / Live Scoring status', 'openPoolTrackerLiveScoring');
+  }
+
+  menu.addToUi();
 }
 
 function populateTeamsSheet() {
