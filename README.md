@@ -169,7 +169,7 @@ Source lives in `lib/app_scripts/PoolTrackerLiveScoring/`. Read its [deployment 
 
 1. A tournament director completes the event setup in Cheabs Live Scoring and publishes every pool.
 2. The director makes a structurally fresh copy of the Pool Trackers master inside the CHRVA Shared Drive.
-3. The bound launcher opens the central operator deployment with the spreadsheet ID.
+3. The TD then bounds the central operator deployment with the copied spreadsheet by using the `Pool Tracker` -> `Connect / Live Scoring Status` menu options in the copied pool tracker.
 4. The director enters the Live Scoring event code and confirms the generated plan.
 5. Central code validates the template fingerprint, event topology, Shared Drive, Workspace user, and one-tracker-per-event rule.
 6. It creates/renames division tabs, populates teams, writes mappings to the registry, and creates `_Live Scoring` status.
